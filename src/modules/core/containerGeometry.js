@@ -66,7 +66,7 @@ export function size(width, height, box = this.bbox()) {
 
   this.children().forEach((child) => {
     const o = new Point(box).transform(new Matrix(child).inverse())
-    child.scale(scaleX, scaleY, o.x, o.y)
+    child.transform({ scale: [scaleX, scaleY], ox: o.x, oy: o.y })
   })
 
   return this

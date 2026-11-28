@@ -224,7 +224,7 @@ registerMethods({
       // Width and height is a string when a number with a unit is present which we can't use
       // So we try clientXYZ
       if (
-        (!width && !height) ||
+        (!width || !height) ||
         typeof width === 'string' ||
         typeof height === 'string'
       ) {
