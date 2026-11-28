@@ -91,7 +91,11 @@ export default class PathArray extends SVGArray {
   // Absolutize and parse path to array
   parse(d = 'M0 0') {
     if (Array.isArray(d)) {
-      d = Array.prototype.concat.apply([], d).toString()
+      if (d.length && Array.isArray(d[0])) {
+        d = arrayToString(d)
+      } else {
+        d = Array.prototype.concat.apply([], d).toString()
+      }
     }
 
     return pathParser(d)
