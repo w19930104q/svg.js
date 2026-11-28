@@ -1,10 +1,10 @@
 import {
   adopt,
   assignNewId,
+  create,
   eid,
   extend,
   makeInstance,
-  create,
   register
 } from '../utils/adopter.js'
 import { find, findOne } from '../modules/core/selector.js'
@@ -14,6 +14,38 @@ import { svg, html } from '../modules/core/namespaces.js'
 import EventTarget from '../types/EventTarget.js'
 import List from '../types/List.js'
 import attr from '../modules/core/attr.js'
+
+// Attributes whose values can be url(#...) references
+const urlRefAttrs = new Set([
+  'clip-path',
+  'mask',
+  'fill',
+  'stroke',
+  'filter',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'marker'
+])
+
+// Attributes whose values can be bare #id references
+const idRefAttrs = new Set(['href', 'xlink:href'])
+
+// Parse a fragment id from a url(#id) or bare #id reference value
+function parseRefId(value) {
+  if (!value) return null
+  value = (value + '').trim()
+
+  // Try url(#id) format with optional quotes
+  const urlMatch = value.match(/^url\((["']?)#([^"'\s)]+)\1\)$/i)
+  if (urlMatch) return urlMatch[2]
+
+  // Try bare #id format
+  const bareMatch = value.match(/^#(.+)$/)
+  if (bareMatch) return bareMatch[1]
+
+  return null
+}
 
 export default class Dom extends EventTarget {
   constructor(node, attrs) {
@@ -38,6 +70,13 @@ export default class Dom extends EventTarget {
       element.removeNamespace()
     }
 
+    // Copy referenced definitions when moving between documents
+    const targetDoc = this.node.ownerDocument
+    const sourceDoc = element.node.ownerDocument
+    if (sourceDoc && targetDoc && sourceDoc !== targetDoc) {
+      this._adoptRefDefs(element, sourceDoc, targetDoc)
+    }
+
     if (i == null) {
       this.node.appendChild(element.node)
     } else if (element.node !== this.node.childNodes[i]) {
@@ -45,6 +84,74 @@ export default class Dom extends EventTarget {
     }
 
     return this
+  }
+
+  // Copy definitions referenced by the element tree from sourceDoc to targetDoc
+  _adoptRefDefs(element, sourceDoc, targetDoc) {
+    let targetDefsNode = targetDoc.querySelector('svg defs') ||
+      targetDoc.querySelector('defs')
+    if (!targetDefsNode) {
+      targetDefsNode = targetDoc.createElementNS('http://www.w3.org/2000/svg', 'defs')
+      const svgNode = targetDoc.querySelector('svg') || targetDoc.documentElement
+      if (svgNode && svgNode.namespaceURI === 'http://www.w3.org/2000/svg') {
+        svgNode.insertBefore(targetDefsNode, svgNode.firstChild)
+      }
+    }
+    const copied = new Set()
+
+    const copyDef = (id) => {
+      if (copied.has(id)) return
+      if (targetDoc.getElementById(id)) {
+        copied.add(id)
+        return
+      }
+
+      const srcDef = sourceDoc.getElementById(id)
+      if (!srcDef) return
+
+      copied.add(id)
+
+      const clone = srcDef.cloneNode(true)
+
+      // Recurse into the cloned def to copy its own referenced defs
+      scanRefs(clone)
+
+      targetDefsNode.appendChild(clone)
+    }
+
+    const scanRefs = (node) => {
+      if (node.nodeType !== 1) return
+
+      for (const attr of urlRefAttrs) {
+        const val = node.getAttribute(attr)
+        const id = parseRefId(val)
+        if (id) copyDef(id)
+      }
+
+      for (const attr of idRefAttrs) {
+        const val =
+          node.getAttribute(attr) ||
+          node.getAttributeNS('http://www.w3.org/1999/xlink', 'href')
+        const id = parseRefId(val)
+        if (id) copyDef(id)
+      }
+
+      const style = node.getAttribute('style')
+      if (style) {
+        const urlMatches = style.matchAll(
+          /url\((["']?)#([^"'\s)]+)\1\)/gi
+        )
+        for (const m of urlMatches) {
+          copyDef(m[2])
+        }
+      }
+
+      for (const child of node.children) {
+        scanRefs(child)
+      }
+    }
+
+    scanRefs(element.node)
   }
 
   // Add element to given container and return self
@@ -221,6 +328,13 @@ export default class Dom extends EventTarget {
   // Replace this with element
   replace(element) {
     element = makeInstance(element)
+
+    // Copy referenced definitions when moving between documents
+    const targetDoc = this.node.ownerDocument
+    const sourceDoc = element.node.ownerDocument
+    if (sourceDoc && targetDoc && sourceDoc !== targetDoc) {
+      this._adoptRefDefs(element, sourceDoc, targetDoc)
+    }
 
     if (this.node.parentNode) {
       this.node.parentNode.replaceChild(element.node, this.node)
