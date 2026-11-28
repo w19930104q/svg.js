@@ -4,7 +4,9 @@ import Box from '../../types/Box.js'
 import { proportionalSize } from '../../utils/utils.js'
 import { getWindow } from '../../utils/window.js'
 
-export function dmove(dx, dy) {
+// Internal helper: recursively move children by a delta that is already
+// expressed in this container's local coordinate space.
+export function _containerDmove(dx, dy) {
   this.children().forEach((child) => {
     let bbox
 
@@ -33,10 +35,32 @@ export function dmove(dx, dy) {
     // Calculate new x and y from old box
     const p = new Point(bbox.x, bbox.y).transform(matrix)
     // Move element by the calculated bbox delta
-    child.dmove(p.x - bbox.x, p.y - bbox.y)
+    const cdx = p.x - bbox.x
+    const cdy = p.y - bbox.y
+
+    // Recurse into container children via the internal helper so that the
+    // delta, which is already in the child's local space, is not
+    // re-transformed by the public dmove entry point.
+    if (typeof child._containerDmove === 'function') {
+      child._containerDmove(cdx, cdy)
+    } else {
+      child.dmove(cdx, cdy)
+    }
   })
 
   return this
+}
+
+export function dmove(dx, dy) {
+  // Transform the delta from parent coordinate space into this container's
+  // local coordinate space so that child-space deltas are computed correctly
+  // when the container itself carries a non-identity transform (e.g. rotate,
+  // scale, skew).
+  const ownMatrix = new Matrix(this)
+  const invOwn = ownMatrix.inverse()
+  const localDelta = new Point(dx, dy).transform(invOwn)
+
+  return _containerDmove.call(this, localDelta.x, localDelta.y)
 }
 
 export function dx(dx) {
